@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>微观生物构建实验室</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap');
+
+        body {
+            font-family: 'ZCOOL KuaiLe', sans-serif, system-ui;
+            background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
+            color: #e2e8f0;
+            overflow: hidden;
+            touch-action: none;
+            user-select: none;
+        }
+
+        /* 发光效果 */
+        .glow-box { box-shadow: 0 0 20px rgba(56, 189, 248, 0.3), inset 0 0 20px rgba(56, 189, 248, 0.1); }
+        .glow-success { box-shadow: 0 0 30px rgba(74, 222, 128, 0.6), inset 0 0 30px rgba(74, 222, 128, 0.2); border-color: #4ade80 !important; }
+        .glow-error { box-shadow: 0 0 30px rgba(248, 113, 113, 0.6), inset 0 0 30px rgba(248, 113, 113, 0.2); border-color: #f87171 !important; }
+
+        /* 培养皿背景网格 */
+        .petri-dish {
+            background-image: 
+                linear-gradient(rgba(56, 189, 248, 0.15) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(56, 189, 248, 0.15) 1px, transparent 1px);
+            background-size: 20px 20px;
+            backdrop-filter: blur(5px);
+            transition: all 0.3s ease;
+            position: relative;
+        }
+
+        /* 浮动动画 (幅度减小，避免越界) */
+        @keyframes float {
+            0% { transform: translate(-50%, -50%) translateY(0px) rotate(0deg); }
+            50% { transform: translate(-50%, -50%) translateY(-4px) rotate(1deg); }
+            100% { transform: translate(-50%, -50%) translateY(0px) rotate(0deg); }
+        }
+        .floating { animation: float 4s ease-in-out infinite; }
+        
+        .part-icon { cursor: grab; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.5)); transition: transform 0.2s;}
+        .part-icon:active { cursor: grabbing; transform: translate(-50%, -50%) scale(1.1) !important; }
+        
+        .dragging {
+            position: fixed; pointer-events: none; z-index: 9999;
+            transform: translate(-50%, -50%) scale(1.2) !important; opacity: 0.9;
+            animation: none !important;
+        }
+
+        /* ================= 核心：组装后的细胞结构动画与层级 ================= */
+        #dish-contents {
+            position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; pointer-events: none;
+        }
+
+        @keyframes popInAssemble {
+            0% { transform: scale(0) rotate(-15deg); opacity: 0; }
+            60% { transform: scale(1.05) rotate(3deg); opacity: 1; }
+            100% { transform: scale(1) rotate(0deg); opacity: 1; }
+        }
+
+        @keyframes breathe {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.02); }
+        }
+        
+        @keyframes pulse-liquid {
+            0%, 100% { transform: scale(1) translate(0, 0); }
+            50% { transform: scale(1.01) translate(-1%, 1%); }
+        }
+
+        .asm-layer {
+            position: absolute; inset: 0; width: 100%; height: 100%;
+            animation: popInAssemble 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        .z-cyto { z-index: 10; animation: popInAssemble 0.6s forwards, breathe 6s ease-in-out infinite alternate; }
+        .z-vacuole { z-index: 15; animation: popInAssemble 0.6s forwards, pulse-liquid 8s ease-in-out infinite alternate; }
+        .z-chloro { z-index: 20; }
+        .z-nucleus { z-index: 25; }
+        .z-genetic { z-index: 30; }
+        .z-membrane { z-index: 40; }
+        .z-wall { z-index: 50; }
+        .z-coat { z-index: 60; }
+
+        .modal-enter { animation: modalFadeIn 0.3s ease-out forwards; }
+        @keyframes modalFadeIn {
+            from { opacity: 0; transform: scale(0.9) translateY(20px); }
+            to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        .particle { position: absolute; pointer-events: none; background: #4ade80; border-radius: 50%; animation: particleAnim 1s ease-out forwards; }
+        @keyframes particleAnim {
+            0% { transform: translate(0, 0) scale(1); opacity: 1; }
+            100% { transform: translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
+        }
+        
+        select option { background: #1e293b; color: #38bdf8; }
+    </style>
+</head>
+<body class="h-screen w-full flex flex-col items-center justify-between py-4">
+
+    <!-- 顶部状态栏及任务提示区 (合并，去除标题，节省高度) -->
+    <div class="z-10 mt-4 text-center px-4 w-full flex flex-col md:flex-row items-center justify-center gap-4">
+        <!-- 关卡选择下拉框 -->
+        <div class="bg-slate-800/80 border border-slate-700 px-3 py-2 rounded-xl shadow-lg flex items-center relative min-w-[150px]">
+            <select id="level-select" class="bg-transparent text-cyan-400 font-bold text-base md:text-lg outline-none cursor-pointer appearance-none w-full pl-2 pr-6 z-10">
+                <!-- JS注入 -->
+            </select>
+            <svg class="w-5 h-5 text-cyan-400 absolute right-3 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+        </div>
+
+        <!-- 当前目标提示 -->
+        <div class="inline-block bg-cyan-950/70 border border-cyan-500/50 px-6 py-2 rounded-2xl glow-box backdrop-blur-md">
+            <span class="text-slate-300 mr-2 text-sm md:text-base">目标模型:</span>
+            <span id="target-name" class="text-xl md:text-2xl font-bold text-white tracking-wide">加载中...</span>
+        </div>
+    </div>
+
+    <!-- 核心游戏区 -->
+    <main class="flex-1 w-full relative flex items-center justify-center overflow-hidden my-2" id="game-area">
+        
+        <!-- 中央培养皿 -->
+        <div id="drop-zone" class="relative w-[55vmin] h-[55vmin] max-w-[350px] max-h-[350px] rounded-full border-4 border-dashed border-cyan-600/50 petri-dish z-20 flex items-center justify-center shadow-[0_0_30px_rgba(56,189,248,0.15)]">
+            <div id="dish-contents"></div>
+            <div id="drop-hint" class="text-cyan-400/60 font-bold text-lg pointer-events-none transition-opacity duration-300 flex flex-col items-center gap-1">
+                <svg class="w-6 h-6 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>
+                拖入此处
+            </div>
+        </div>
+
+        <!-- 结构组件层 (现在变为严格的左右两侧排列) -->
+        <div id="parts-container" class="absolute inset-0 pointer-events-none">
+            <!-- JS生成 -->
+        </div>
+
+    </main>
+
+    <!-- 底部控制栏 -->
+    <footer class="w-full max-w-lg px-4 pb-6 z-10 flex gap-4">
+        <button id="reset-btn" class="flex-1 py-3 px-4 rounded-xl font-bold text-slate-300 bg-slate-800 border border-slate-700 hover:bg-slate-700 active:scale-95 transition-all shadow-lg text-base">
+            清空重构
+        </button>
+        <button id="check-btn" class="flex-[2] py-3 px-4 rounded-xl font-bold text-white bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 shadow-lg shadow-cyan-500/40 active:scale-95 transition-all text-lg md:text-xl tracking-wider">
+            启动基因鉴定
+        </button>
+    </footer>
+
+    <!-- 结果模态框 -->
+    <div id="result-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center px-4">
+        <div class="bg-slate-800 border border-slate-700 p-6 md:p-8 rounded-3xl max-w-sm w-full text-center transform scale-90 opacity-0 transition-all duration-300 shadow-2xl" id="modal-content">
+            <div id="modal-icon" class="w-16 h-16 md:w-20 md:h-20 mx-auto mb-4 rounded-full flex items-center justify-center text-4xl"></div>
+            <h2 id="modal-title" class="text-2xl md:text-3xl font-bold text-white mb-2"></h2>
+            <p id="modal-message" class="text-slate-300 mb-6 md:mb-8 text-base md:text-lg"></p>
+            <button id="next-btn" class="w-full py-3 md:py-4 rounded-xl font-bold text-white shadow-lg active:scale-95 transition-all text-lg md:text-xl"></button>
+        </div>
+    </div>
+
+    <!-- SVGs 定义库 -->
+    <svg width="0" height="0" class="hidden">
+        <defs>
+            <!-- 拖拽UI图标 -->
+            <g id="icon-wall"><path d="M50 5 L90 25 L90 75 L50 95 L10 75 L10 25 Z" fill="rgba(139, 69, 19, 0.4)" stroke="#8B4513" stroke-width="8" stroke-linejoin="round"/><path d="M50 15 L80 30 L80 70 L50 85 L20 70 L20 30 Z" fill="none" stroke="#A0522D" stroke-width="2" stroke-dasharray="4 4"/></g>
+            <g id="icon-membrane"><path d="M50 10 C75 10 90 25 90 50 C90 75 70 90 50 90 C25 90 10 75 10 50 C10 25 25 10 50 10 Z" fill="rgba(255, 182, 193, 0.3)" stroke="#FF69B4" stroke-width="5"/></g>
+            <g id="icon-cytoplasm"><path d="M20 50 C20 30 30 20 50 20 C70 20 80 35 80 50 C80 70 65 80 50 80 C35 80 20 70 20 50 Z" fill="rgba(224, 255, 255, 0.6)"/><circle cx="35" cy="40" r="2" fill="#87CEEB"/><circle cx="65" cy="60" r="1.5" fill="#87CEEB"/><circle cx="50" cy="30" r="2.5" fill="#87CEEB"/></g>
+            <g id="icon-nucleus"><circle cx="50" cy="50" r="35" fill="rgba(147, 112, 219, 0.8)" stroke="#4B0082" stroke-width="3" stroke-dasharray="8 3"/><circle cx="40" cy="45" r="12" fill="#4B0082"/></g>
+            <g id="icon-vacuole"><path d="M50 15 C75 15 85 40 80 65 C75 90 40 95 25 75 C10 55 20 15 50 15 Z" fill="rgba(135, 206, 250, 0.5)" stroke="#4682B4" stroke-width="2"/></g>
+            <g id="icon-chloroplast"><ellipse cx="50" cy="50" rx="40" ry="25" fill="rgba(50, 205, 50, 0.8)" stroke="#006400" stroke-width="3"/><rect x="35" y="35" width="10" height="30" fill="#006400" rx="2"/><rect x="55" y="40" width="10" height="20" fill="#006400" rx="2"/></g>
+            <g id="icon-genetic"><path d="M20 20 Q 40 50 60 20 T 80 50 Q 60 80 40 50 T 20 80" fill="none" stroke="#FF4500" stroke-width="4" stroke-linecap="round"/></g>
+            <g id="icon-protein_coat"><polygon points="50,10 85,30 85,70 50,90 15,70 15,30" fill="rgba(255, 215, 0, 0.4)" stroke="#B8860B" stroke-width="4"/><line x1="50" y1="10" x2="50" y2="50" stroke="#B8860B" stroke-width="2"/><line x1="15" y1="30" x2="50" y2="50" stroke="#B8860B" stroke-width="2"/><line x1="85" y1="30" x2="50" y2="50" stroke="#B8860B" stroke-width="2"/></g>
+
+            <!-- ================= 组装模型 (高保真卵圆形) ================= -->
+            <g id="asm-wall">
+                <path d="M 100 12 C 165 12, 188 65, 188 120 C 188 175, 150 188, 100 188 C 50 188, 12 175, 12 120 C 12 65, 35 12, 100 12 Z" fill="none" stroke="#8B4513" stroke-width="14" stroke-linejoin="round"/>
+                <path d="M 100 19 C 158 19, 181 68, 181 120 C 181 168, 146 181, 100 181 C 54 181, 19 168, 19 120 C 19 68, 42 19, 100 19 Z" fill="none" stroke="#A0522D" stroke-width="2" stroke-dasharray="6 6"/>
+            </g>
+            <g id="asm-membrane">
+                <path d="M 100 23 C 153 23, 175 70, 175 120 C 175 163, 142 175, 100 175 C 58 175, 25 163, 25 120 C 25 70, 47 23, 100 23 Z" fill="none" stroke="#FF69B4" stroke-width="6"/>
+            </g>
+            <g id="asm-cytoplasm">
+                <path d="M 100 26 C 150 26, 172 72, 172 120 C 172 160, 139 172, 100 172 C 61 172, 28 160, 28 120 C 28 72, 50 26, 100 26 Z" fill="rgba(224, 255, 255, 0.4)"/>
+                <circle cx="50" cy="50" r="3" fill="#87CEEB"/><circle cx="150" cy="40" r="2" fill="#87CEEB"/>
+                <circle cx="45" cy="140" r="2.5" fill="#87CEEB"/><circle cx="150" cy="150" r="4" fill="#87CEEB"/>
+                <circle cx="100" cy="165" r="2" fill="#87CEEB"/><circle cx="165" cy="90" r="3" fill="#87CEEB"/>
+            </g>
+            <g id="asm-vacuole">
+                <path d="M 45 45 Q 90 30 130 55 T 140 120 Q 110 155 65 140 T 45 45" fill="rgba(135, 206, 250, 0.5)" stroke="#4682B4" stroke-width="2"/>
+                <path d="M 60 60 Q 80 50 100 65" stroke="rgba(255,255,255,0.7)" stroke-width="4" stroke-linecap="round" fill="none"/>
+            </g>
+            <g id="asm-nucleus">
+                <circle cx="140" cy="140" r="28" fill="rgba(147, 112, 219, 0.9)" stroke="#4B0082" stroke-width="3" stroke-dasharray="12 4"/>
+                <circle cx="130" cy="130" r="9" fill="#4B0082"/>
+                <path d="M140 140 Q155 125 160 145 T 135 160" fill="none" stroke="rgba(75, 0, 130, 0.5)" stroke-width="2"/>
+            </g>
+            <g id="asm-chloroplast">
+                <g transform="translate(45, 135) rotate(-30)"><ellipse cx="0" cy="0" rx="18" ry="10" fill="rgba(50, 205, 50, 0.9)" stroke="#006400" stroke-width="2"/><line x1="-10" y1="0" x2="10" y2="0" stroke="#006400" stroke-width="1.5"/><line x1="-10" y1="-3" x2="10" y2="-3" stroke="#006400" stroke-width="1.5"/><line x1="-10" y1="3" x2="10" y2="3" stroke="#006400" stroke-width="1.5"/></g>
+                <g transform="translate(155, 65) rotate(45)"><ellipse cx="0" cy="0" rx="18" ry="10" fill="rgba(50, 205, 50, 0.9)" stroke="#006400" stroke-width="2"/><line x1="-10" y1="0" x2="10" y2="0" stroke="#006400" stroke-width="1.5"/><line x1="-10" y1="-3" x2="10" y2="-3" stroke="#006400" stroke-width="1.5"/><line x1="-10" y1="3" x2="10" y2="3" stroke="#006400" stroke-width="1.5"/></g>
+                <g transform="translate(90, 40) rotate(15)"><ellipse cx="0" cy="0" rx="18" ry="10" fill="rgba(50, 205, 50, 0.9)" stroke="#006400" stroke-width="2"/><line x1="-10" y1="0" x2="10" y2="0" stroke="#006400" stroke-width="1.5"/><line x1="-10" y1="-3" x2="10" y2="-3" stroke="#006400" stroke-width="1.5"/><line x1="-10" y1="3" x2="10" y2="3" stroke="#006400" stroke-width="1.5"/></g>
+            </g>
+            <g id="asm-genetic">
+                <path d="M80 80 Q 110 50 120 90 T 100 130 Q 70 120 80 100 T 120 110" fill="none" stroke="#FF4500" stroke-width="4" stroke-linecap="round"/>
+                <path d="M70 100 Q 90 70 130 80 T 110 120 Q 90 140 80 110" fill="none" stroke="#FF8C00" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+            </g>
+            <g id="asm-protein_coat">
+                <polygon points="100,10 178,55 178,145 100,190 22,145 22,55" fill="rgba(255, 215, 0, 0.15)" stroke="#B8860B" stroke-width="8" stroke-linejoin="round"/>
+                <line x1="100" y1="10" x2="100" y2="100" stroke="#B8860B" stroke-width="3" opacity="0.4"/>
+                <line x1="22" y1="55" x2="100" y2="100" stroke="#B8860B" stroke-width="3" opacity="0.4"/>
+                <line x1="178" y1="55" x2="100" y2="100" stroke="#B8860B" stroke-width="3" opacity="0.4"/>
+            </g>
+        </defs>
+    </svg>
+
+    <script>
+        // 游戏数据定义
+        const partsData = [
+            { id: 'wall', name: '细胞壁', zLayer: 'z-wall' },
+            { id: 'membrane', name: '细胞膜', zLayer: 'z-membrane' },
+            { id: 'cytoplasm', name: '细胞质', zLayer: 'z-cyto' },
+            { id: 'nucleus', name: '细胞核', zLayer: 'z-nucleus' },
+            { id: 'vacuole', name: '液泡', zLayer: 'z-vacuole' },
+            { id: 'chloroplast', name: '叶绿体', zLayer: 'z-chloro' },
+            { id: 'genetic', name: '裸露的遗传物质', zLayer: 'z-genetic' },
+            { id: 'protein_coat', name: '蛋白质外壳', zLayer: 'z-coat' }
+        ];
+
+        // 关卡配置
+        const levels = [
+            { id: 'animal', name: '动物细胞 (如草履虫)', required: ['membrane', 'cytoplasm', 'nucleus'], hint: '动物细胞最外层是柔软的细胞膜，内部有细胞质和细胞核。没有壁和叶绿体。' },
+            { id: 'plant', name: '植物细胞 (如衣藻)', required: ['wall', 'membrane', 'cytoplasm', 'nucleus', 'chloroplast', 'vacuole'], hint: '植物细胞结构最完整！除了基本结构，还有坚硬的细胞壁、大液泡，以及能光合作用的叶绿体。' },
+            { id: 'fungi', name: '单细胞真菌 (如酵母菌)', required: ['wall', 'membrane', 'cytoplasm', 'nucleus', 'vacuole'], hint: '真菌有细胞壁和真正的细胞核，也有液泡，但它不能进行光合作用（无叶绿体）。' },
+            { id: 'bacteria', name: '细菌 (原核生物)', required: ['wall', 'membrane', 'cytoplasm', 'genetic'], hint: '细菌最显著的特点是“原核”——没有成形的细胞核，只有裸露的遗传物质。' },
+            { id: 'virus', name: '病毒 (如噬菌体)', required: ['protein_coat', 'genetic'], hint: '警告！病毒没有任何细胞结构！它们仅由蛋白质外壳和内部遗传物质组成。' }
+        ];
+
+        // 夸张的情绪语录库
+        const successPraises = [
+            "太神了！未来诺贝尔生物学奖得主就是你！🌟",
+            "宇宙级生物学大师！这结构拼得堪称完美！🔥",
+            "惊为天人！你这微观操作能力简直无敌了！🏆",
+            "膜拜大佬！这模型造得连达尔文看了都要起立鼓掌！👏",
+            "教科书级别的神级操作！生物界因你而疯狂！💥"
+        ];
+        const failComforts = [
+            "别灰心！伟大的科学发现往往伴随着无数次试错！💡",
+            "哎呀，差一点点就完美了，再仔细看看导师提示哦！🔍",
+            "摸摸头，连爱迪生也失败过一千次呢，再检查一下多填或少填了什么结构吧！🌱",
+            "没关系，调整一下思路！生物学的魅力就在于不断探索！🔬",
+            "失败乃成功之母！深呼吸，再试一次绝对行，我相信你！💪"
+        ];
+
+        let currentLevelIndex = 0;
+        let builtParts = new Set();
+
+        const partsContainer = document.getElementById('parts-container');
+        const dishContents = document.getElementById('dish-contents');
+        const dropZone = document.getElementById('drop-zone');
+        const dropHint = document.getElementById('drop-hint');
+        const targetNameEl = document.getElementById('target-name');
+        const levelSelect = document.getElementById('level-select');
+        const checkBtn = document.getElementById('check-btn');
+        const resetBtn = document.getElementById('reset-btn');
+        
+        const modal = document.getElementById('result-modal');
+        const modalContent = document.getElementById('modal-content');
+        const modalIcon = document.getElementById('modal-icon');
+        const modalTitle = document.getElementById('modal-title');
+        const modalMessage = document.getElementById('modal-message');
+        const nextBtn = document.getElementById('next-btn');
+
+        // 初始化游戏与下拉菜单
+        function initGame() {
+            levelSelect.innerHTML = '';
+            levels.forEach((lv, index) => {
+                const opt = document.createElement('option');
+                opt.value = index;
+                opt.textContent = `当前挑战: ${lv.name.split(' ')[0]}`;
+                levelSelect.appendChild(opt);
+            });
+
+            levelSelect.addEventListener('change', (e) => {
+                currentLevelIndex = parseInt(e.target.value);
+                loadLevel();
+            });
+
+            loadLevel();
+        }
+
+        function loadLevel() {
+            const level = levels[currentLevelIndex];
+            targetNameEl.textContent = level.name;
+            levelSelect.value = currentLevelIndex;
+            
+            clearDish();
+            renderParts();
+        }
+
+        function clearDish() {
+            builtParts.clear();
+            dishContents.innerHTML = '';
+            dropHint.style.opacity = '1';
+            dropZone.classList.remove('glow-success', 'glow-error');
+            
+            document.querySelectorAll('.part-icon').forEach(icon => {
+                icon.style.visibility = 'visible';
+                icon.style.opacity = '1';
+                icon.style.transform = 'translate(-50%, -50%) scale(1)';
+            });
+        }
+
+        // 核心修改：渲染左右两排阵列，防止任何顶部/底部遮挡
+        function renderParts() {
+            partsContainer.innerHTML = '';
+            
+            const gameAreaRect = document.getElementById('game-area').getBoundingClientRect();
+            const dishRect = document.getElementById('drop-zone').getBoundingClientRect();
+            
+            const centerX = gameAreaRect.width / 2;
+            const centerY = gameAreaRect.height / 2;
+            
+            // 计算左右两侧的 X 坐标，给培养皿留出安全间距 (约20-40px)
+            const dishHalfWidth = dishRect.width / 2;
+            let offsetX = dishHalfWidth + (window.innerWidth < 768 ? 40 : 80);
+            
+            // 确保不会溢出屏幕左右边界
+            const maxOffsetX = centerX - 40; // 离屏幕边缘留出 40px
+            offsetX = Math.min(offsetX, maxOffsetX);
+
+            const leftX = centerX - offsetX;
+            const rightX = centerX + offsetX;
+            
+            // 计算垂直高度范围：确保严格在模型的最高点和最低点内部！
+            // 培养皿本身就是模型范围，我们让图标的排列高度占比为培养皿高度的 85%
+            const usableHeight = dishRect.height * 0.85; 
+            const startY = centerY - (usableHeight / 2);
+            
+            // 8个图标，一边4个。那么有 3 个间隔段
+            const stepY = usableHeight / 3; 
+
+            partsData.forEach((part, index) => {
+                // 将 0-3 分配在左边，4-7 分配在右边
+                const isLeft = index < 4;
+                const sideIndex = index % 4; // 结果为 0, 1, 2, 3
+                
+                const x = isLeft ? leftX : rightX;
+                const y = startY + (sideIndex * stepY);
+
+                const iconDiv = document.createElement('div');
+                iconDiv.className = 'part-icon absolute flex flex-col items-center justify-center pointer-events-auto floating';
+                iconDiv.style.animationDelay = `${index * 0.1}s`; // 轻微错开浮动时间
+                iconDiv.style.left = `${x}px`;
+                iconDiv.style.top = `${y}px`;
+                iconDiv.style.transform = 'translate(-50%, -50%)';
+                iconDiv.dataset.id = part.id;
+                iconDiv.dataset.zLayer = part.zLayer;
+
+                // 核心修改：缩小 SVG 尺寸和文字尺寸，防止拥挤
+                iconDiv.innerHTML = `
+                    <svg viewBox="0 0 100 100" class="w-8 h-8 md:w-11 md:h-11 pointer-events-none drop-shadow-[0_0_6px_rgba(255,255,255,0.2)]">
+                        <use href="#icon-${part.id}"></use>
+                    </svg>
+                    <span class="text-[10px] md:text-xs mt-1 md:mt-1.5 font-bold bg-slate-900/95 px-2 py-0.5 md:px-2.5 md:py-1 rounded-md text-cyan-50 border border-slate-600 pointer-events-none whitespace-nowrap shadow-md">${part.name}</span>
+                `;
+
+                initDraggable(iconDiv);
+                partsContainer.appendChild(iconDiv);
+            });
+        }
+
+        function initDraggable(el) {
+            let isDragging = false;
+            let clone = null;
+
+            const onPointerDown = (e) => {
+                if (el.style.visibility === 'hidden') return;
+                isDragging = true;
+                e.preventDefault();
+
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                clone = el.cloneNode(true);
+                clone.classList.remove('floating');
+                clone.classList.add('dragging');
+                clone.style.left = `${clientX}px`;
+                clone.style.top = `${clientY}px`;
+                
+                document.body.appendChild(clone);
+                el.style.opacity = '0.2';
+                dropZone.classList.add('glow-box');
+            };
+
+            const onPointerMove = (e) => {
+                if (!isDragging || !clone) return;
+                e.preventDefault();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                clone.style.left = `${clientX}px`;
+                clone.style.top = `${clientY}px`;
+            };
+
+            const onPointerUp = (e) => {
+                if (!isDragging) return;
+                isDragging = false;
+                dropZone.classList.remove('glow-box');
+                if (!clone) return;
+
+                const clientX = e.changedTouches ? e.changedTouches[0].clientX : e.clientX;
+                const clientY = e.changedTouches ? e.changedTouches[0].clientY : e.clientY;
+
+                const dropRect = dropZone.getBoundingClientRect();
+                const centerX = dropRect.left + dropRect.width / 2;
+                const centerY = dropRect.top + dropRect.height / 2;
+                const radius = dropRect.width / 2;
+                
+                const dist = Math.sqrt(Math.pow(clientX - centerX, 2) + Math.pow(clientY - centerY, 2));
+
+                if (dist < radius) {
+                    const partId = el.dataset.id;
+                    const zLayer = el.dataset.zLayer;
+
+                    if (!builtParts.has(partId)) {
+                        builtParts.add(partId);
+                        
+                        const asmLayer = document.createElement('div');
+                        asmLayer.className = `asm-layer ${zLayer}`;
+                        asmLayer.innerHTML = `<svg viewBox="0 0 200 200" class="w-full h-full drop-shadow-xl filter"><use href="#asm-${partId}"></use></svg>`;
+                        dishContents.appendChild(asmLayer);
+                        dropHint.style.opacity = '0';
+                    }
+                    el.style.visibility = 'hidden';
+                } else {
+                    el.style.opacity = '1';
+                }
+                clone.remove();
+                clone = null;
+            };
+
+            el.addEventListener('mousedown', onPointerDown);
+            el.addEventListener('touchstart', onPointerDown, { passive: false });
+            document.addEventListener('mousemove', onPointerMove);
+            document.addEventListener('touchmove', onPointerMove, { passive: false });
+            document.addEventListener('mouseup', onPointerUp);
+            document.addEventListener('touchend', onPointerUp);
+        }
+
+        checkBtn.addEventListener('click', () => {
+            const level = levels[currentLevelIndex];
+            const requiredSet = new Set(level.required);
+            
+            let missing = [];
+            let extra = [];
+
+            requiredSet.forEach(req => { if (!builtParts.has(req)) missing.push(req); });
+            builtParts.forEach(part => { if (!requiredSet.has(part)) extra.push(part); });
+
+            if (missing.length === 0 && extra.length === 0) {
+                dropZone.classList.add('glow-success');
+                const praiseMsg = successPraises[Math.floor(Math.random() * successPraises.length)];
+                showModal('太棒了！鉴定通过！', `<p class="text-xl text-yellow-300 font-bold mb-3">${praiseMsg}</p><span class="text-sm text-green-400 block">各细胞结构布局与 ${level.name} 的真实生物学特征完全一致。</span>`, 'success');
+                createParticles();
+            } else {
+                dropZone.classList.add('glow-error');
+                setTimeout(() => dropZone.classList.remove('glow-error'), 1000);
+                
+                let errorMsg = '';
+                if (level.id === 'virus' && builtParts.size > 0) {
+                     let hasCellPart = false;
+                     builtParts.forEach(p => { if(p !== 'protein_coat' && p !== 'genetic') hasCellPart = true; });
+                     if(hasCellPart) errorMsg = '<strong class="text-red-400 block mb-2">严重警告！病毒绝对没有细胞结构！</strong>';
+                }
+                
+                const comfortMsg = failComforts[Math.floor(Math.random() * failComforts.length)];
+                errorMsg += `<p class="text-lg text-cyan-200 mb-3">${comfortMsg}</p>`;
+                errorMsg += `<span class="text-sm text-yellow-400 block p-3 bg-yellow-900/30 rounded-lg border border-yellow-700/50">导师提示: ${level.hint}</span>`;
+                
+                showModal('结构异常，需要调整', errorMsg, 'error');
+            }
+        });
+
+        resetBtn.addEventListener('click', clearDish);
+
+        function showModal(title, message, type) {
+            modalTitle.textContent = title;
+            modalMessage.innerHTML = message;
+            
+            if (type === 'success') {
+                modalIcon.innerHTML = '<svg class="w-10 h-10 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>';
+                modalIcon.className = 'w-16 h-16 md:w-20 md:h-20 mx-auto mb-4 rounded-full flex items-center justify-center bg-green-500/20 border-2 border-green-500 shadow-[0_0_20px_rgba(74,222,128,0.4)]';
+                modalTitle.className = 'text-2xl md:text-3xl font-bold text-green-400 mb-2';
+                
+                if (currentLevelIndex < levels.length - 1) {
+                    nextBtn.textContent = '挑战下一个标本！';
+                    nextBtn.onclick = () => {
+                        hideModal();
+                        currentLevelIndex++;
+                        loadLevel();
+                    };
+                } else {
+                    nextBtn.textContent = '你已称霸微观世界！(重玩)';
+                    nextBtn.onclick = () => {
+                        hideModal();
+                        currentLevelIndex = 0;
+                        loadLevel();
+                    };
+                }
+                nextBtn.className = 'w-full py-3 md:py-4 rounded-xl font-bold text-white bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 shadow-lg shadow-green-500/30 active:scale-95 transition-all text-lg md:text-xl';
+            } else {
+                modalIcon.innerHTML = '<svg class="w-10 h-10 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"></path></svg>';
+                modalIcon.className = 'w-16 h-16 md:w-20 md:h-20 mx-auto mb-4 rounded-full flex items-center justify-center bg-red-500/20 border-2 border-red-500 shadow-[0_0_20px_rgba(248,113,113,0.4)]';
+                modalTitle.className = 'text-2xl md:text-3xl font-bold text-red-400 mb-2';
+                nextBtn.textContent = '返回实验室继续拼装';
+                nextBtn.className = 'w-full py-3 md:py-4 rounded-xl font-bold text-white bg-gradient-to-r from-slate-600 to-slate-700 hover:from-slate-500 hover:to-slate-600 shadow-lg active:scale-95 transition-all text-lg md:text-xl';
+                nextBtn.onclick = hideModal;
+            }
+
+            modal.classList.remove('hidden');
+            void modalContent.offsetWidth;
+            modalContent.classList.add('modal-enter');
+        }
+
+        function hideModal() {
+            modal.classList.add('hidden');
+            modalContent.classList.remove('modal-enter');
+        }
+
+        function createParticles(count = 25) {
+            const rect = dropZone.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+
+            for (let i = 0; i < count; i++) {
+                const particle = document.createElement('div');
+                particle.className = 'particle w-3 h-3';
+                const colors = ['#4ade80', '#38bdf8', '#fbbf24', '#c084fc'];
+                particle.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+                particle.style.left = `${centerX}px`;
+                particle.style.top = `${centerY}px`;
+                
+                const angle = Math.random() * Math.PI * 2;
+                const distance = Math.random() * 180 + 50;
+                particle.style.setProperty('--tx', `${Math.cos(angle) * distance}px`);
+                particle.style.setProperty('--ty', `${Math.sin(angle) * distance}px`);
+                
+                document.body.appendChild(particle);
+                setTimeout(() => particle.remove(), 1000);
+            }
+        }
+
+        window.addEventListener('resize', () => {
+            if(partsContainer.innerHTML !== '') {
+                 const hiddenIds = new Set();
+                 document.querySelectorAll('#parts-container .part-icon').forEach(icon => {
+                     if(icon.style.visibility === 'hidden') hiddenIds.add(icon.dataset.id);
+                 });
+                 renderParts();
+                 document.querySelectorAll('#parts-container .part-icon').forEach(icon => {
+                     if(hiddenIds.has(icon.dataset.id)) icon.style.visibility = 'hidden';
+                 });
+            }
+        });
+
+        initGame();
+    </script>
+</body>
+</html>
+
+
